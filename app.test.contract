@@ -1,0 +1,80 @@
+seed 2
+
+test "the home screen offers three difficulties"
+  expect tree has "root"
+  expect text "home-title" == "CipherMind"
+  expect tree has "mode-easy"
+  expect tree has "mode-classic"
+  expect tree has "mode-hard"
+
+test "classic starts a 4-slot game with six colors and ten guesses"
+  tap "mode-classic"
+  clock data
+  expect tree has "board"
+  expect text "difficulty-name" == "Classic"
+  expect text "deal-meta" == "4 slots · 6 colors"
+  expect text "status" == "10 guesses left"
+  expect tree has "pal-R"
+  expect tree has "pal-C"
+  expect tree has "slot-0"
+  expect tree has "slot-3"
+
+test "a shuffled classic guess scores no exact and four colors"
+  tap "mode-classic"
+  clock data
+  tap "pal-R"
+  tap "pal-G"
+  tap "pal-R"
+  tap "pal-G"
+  tap "submit"
+  clock data
+  expect text "row-1-score" == "0 exact · 4 colors"
+  expect text "hint" == "You have the right colors, just wrong positions!"
+  expect text "status" == "9 guesses left"
+
+test "the seeded classic code is cracked on the first guess"
+  tap "mode-classic"
+  clock data
+  tap "pal-G"
+  tap "pal-R"
+  tap "pal-G"
+  tap "pal-R"
+  tap "submit"
+  clock data
+  expect text "outcome" == "You cracked the code!"
+  expect text "result-line" == "You cracked the code in 1 guess!"
+  expect text "result-hint" == "Incredible! A hole-in-one!"
+
+test "play again starts a fresh classic game"
+  tap "mode-classic"
+  clock data
+  tap "pal-G"
+  tap "pal-R"
+  tap "pal-G"
+  tap "pal-R"
+  tap "submit"
+  clock data
+  tap "again"
+  clock data
+  expect tree has "board"
+  expect tree has "submit"
+  expect text "difficulty-name" == "Classic"
+  expect tree missing "outcome"
+
+test "easy hides magenta and cyan"
+  tap "mode-easy"
+  clock data
+  expect text "difficulty-name" == "Easy"
+  expect text "deal-meta" == "4 slots · 4 colors"
+  expect text "status" == "12 guesses left"
+  expect tree has "pal-Y"
+  expect tree missing "pal-M"
+  expect tree missing "pal-C"
+
+test "hard uses five slots and eight guesses"
+  tap "mode-hard"
+  clock data
+  expect text "difficulty-name" == "Hard"
+  expect text "deal-meta" == "5 slots · 6 colors"
+  expect text "status" == "8 guesses left"
+  expect tree has "slot-4"

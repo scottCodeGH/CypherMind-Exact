@@ -1,0 +1,264 @@
+// CipherMind: a Mastermind-style code breaker, rebuilt with Exact from
+// scottCodeGH/ciphermind-rust. Peg colours are the game's content, not a brand:
+// everything else is left unsaid so each platform draws its own chrome.
+use Badge from "exact:content"
+
+routes nav
+  home "/"
+  play "/play/:mode"
+
+shape Time
+  seed: number
+
+shape Color
+  id: string
+  letter: string
+  name: string
+  hex: string
+
+shape Peg
+  id: string
+  letter: string
+  hex: string
+
+shape Deal
+  mode: string
+  name: string
+  slots: number
+  maxAttempts: number
+  secret: string
+  colors: Color[]
+  slotIds: string[]
+
+shape Score
+  exact: number
+  color: number
+  won: bool
+  lost: bool
+  hint: string
+  result: string
+  attempts: number
+  letters: string
+  pegs: Peg[]
+
+shape GuessRow
+  id: string
+  letters: string
+  exact: number
+  color: number
+  hint: string
+  pegs: Peg[]
+
+fn letterAt(s: string, id: string): string = match parseNumber(id) { case some(n) => (s.length > n ? s.slice(n, n + 1) : ""), case none => "" }
+fn colorHex(colors: Color[], letter: string): string = match first(colors.filter(c => c.letter == letter)) { case some(c) => c.hex, case none => "-exact-fill" }
+fn colorName(colors: Color[], letter: string): string = match first(colors.filter(c => c.letter == letter)) { case some(c) => c.name, case none => letter }
+fn colorsWord(n: number): string = n == 1 ? "color" : "colors"
+fn guessesWord(n: number): string = n == 1 ? "guess" : "guesses"
+fn scoreLine(exact: number, color: number): string = `${exact} exact · ${color} ${colorsWord(color)}`
+fn remainingLabel(left: number): string = `${left} ${guessesWord(left)} left`
+fn slotsWord(n: number): string = n == 1 ? "slot" : "slots"
+fn dealMeta(slots: number, ncolors: number): string = `${slots} ${slotsWord(slots)} · ${ncolors} ${colorsWord(ncolors)}`
+fn slotLabel(colors: Color[], current: string, id: string): string = letterAt(current, id) == "" ? `Empty slot ${id}` : colorName(colors, letterAt(current, id))
+
+component App
+  resource time = exactTime() as shape Time
+  state gameNo = 0
+  state current = ""
+  state hint = ""
+  state result = ""
+  state over = false
+  state won = false
+  state history: GuessRow[] = []
+  derive mode = top(nav).name == "play" ? top(nav).params.mode : ""
+  resource deal = startGame(mode, gameNo) with time.seed as shape Deal else empty()
+  mutation scored as shape Score then applyScore
+  derive left = deal.maxAttempts - history.length
+  derive canSubmit = current.length == deal.slots and not over and not pending(scored) and deal.slots > 0
+
+  action follow(url: string)
+    if url == "/" or url == ""
+      current = ""
+      hint = ""
+      result = ""
+      over = false
+      won = false
+      history = []
+    nav = go(nav, url)
+  action goHome
+    current = ""
+    hint = ""
+    result = ""
+    over = false
+    won = false
+    history = []
+    nav = go(nav, "/")
+  action start(chosen: string)
+    current = ""
+    hint = ""
+    result = ""
+    over = false
+    won = false
+    history = []
+    gameNo = gameNo + 1
+    nav = push(nav, path("play", chosen))
+  action again
+    current = ""
+    hint = ""
+    result = ""
+    over = false
+    won = false
+    history = []
+    gameNo = gameNo + 1
+  action pick(letter: string)
+    if not over and current.length < deal.slots
+      current = current + letter
+      haptic("selection")
+  action clearFrom(id: string)
+    if not over
+      match parseNumber(id)
+        case some(n)
+          current = current.slice(0, n)
+        case none
+  action clearLast
+    if not over and current.length > 0
+      current = current.slice(0, current.length - 1)
+  action noop
+    current = current
+  action submit
+    if canSubmit
+      send scored = scoreGuess(deal.secret, current, history.length, deal.slots, deal.maxAttempts)
+  action applyScore
+    match scored
+      case some(s)
+        history = history.concat([GuessRow(id=`${s.attempts}`, letters=s.letters, exact=s.exact, color=s.color, hint=s.hint, pegs=s.pegs)])
+        current = ""
+        hint = s.hint
+        result = s.result
+        won = s.won
+        over = s.won or s.lost
+        if s.won
+          haptic("success")
+        else
+          haptic("selection")
+      case none
+
+  view
+    main testId="root" navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        if e.name == "home"
+          column navigationKey=`${e.id}` navigationScroll="content" position="absolute" inset=0 display="flex" flex-direction="column"
+            header display="flex" align-items="center" padding="8px 16px"
+              text "CipherMind" role="heading" aria-level=1 flex=1 testId="home-title"
+            list id="content" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
+              section background-color="transparent"
+                row
+                  column flex=1 min-width=0 gap=12 max-width="26.25rem" margin-left="auto" margin-right="auto" padding="16px 8px 8px"
+                    text "Crack the secret color code" font="-exact-title2" testId="tagline"
+                    text "A Mastermind-style logic puzzle. Deduce the hidden code from exact and color clues." color="-exact-secondary-label"
+              section
+                header
+                  text "Difficulty"
+                button press=start("easy") testId="mode-easy" aria-label="Easy. 4 slots, 4 colors, 12 guesses."
+                  column align-items="start" gap=4 padding="8px 0"
+                    text "Easy" font="-exact-headline"
+                    text "4 slots · 4 colors · 12 guesses" color="-exact-secondary-label"
+                button press=start("classic") testId="mode-classic" aria-label="Classic, the default. 4 slots, 6 colors, 10 guesses."
+                  column align-items="start" gap=4 padding="8px 0"
+                    row flex-wrap="wrap" align-items="center" gap=8
+                      text "Classic" font="-exact-headline"
+                      Badge(label="Default", tint=none)
+                    text "4 slots · 6 colors · 10 guesses" color="-exact-secondary-label"
+                button press=start("hard") testId="mode-hard" aria-label="Hard. 5 slots, 6 colors, 8 guesses."
+                  column align-items="start" gap=4 padding="8px 0"
+                    text "Hard" font="-exact-headline"
+                    text "5 slots · 6 colors · 8 guesses" color="-exact-secondary-label"
+              section
+                header
+                  text "How to play"
+                column gap=8 padding="8px 0 16px"
+                  text "Pick a color for each slot, then submit your guess."
+                  text "Exact means the right color in the right place. Color means the right color in the wrong place."
+                  text "Use every clue to crack the code before you run out of guesses." color="-exact-secondary-label"
+        else if e.name == "play"
+          column navigationKey=`${e.id}` navigationScroll="content" position="absolute" inset=0 display="flex" flex-direction="column" testId="board"
+            header display="flex" align-items="center" padding="8px 16px"
+              text "CipherMind" role="heading" aria-level=1 flex=1
+            scroll id="content" flex=1 min-height=0
+              column gap=16 padding=16 max-width="26.25rem" margin-left="auto" margin-right="auto"
+                row align-items="baseline" justify-content="space-between" flex-wrap="wrap" gap=8
+                  text deal.name font="-exact-headline" testId="difficulty-name"
+                  text (over ? "" : remainingLabel(left)) role="status" testId="status"
+                text dealMeta(deal.slots, deal.colors.length) color="-exact-secondary-label" testId="deal-meta"
+                if over
+                  column gap=12 padding=16 border-radius=16 background-color="-exact-secondary-background" testId="result-card"
+                    text (won ? "You cracked the code!" : "Game over") font="-exact-title2" testId="outcome"
+                    text result testId="result-line"
+                    text hint color="-exact-secondary-label" testId="result-hint"
+                    if not won
+                      column gap=8
+                        text "The code was" color="-exact-secondary-label"
+                        row gap=8 testId="secret"
+                          for id in deal.slotIds key=id
+                            PegButton(letter=letterAt(deal.secret, id), name=colorName(deal.colors, letterAt(deal.secret, id)), hex=colorHex(deal.colors, letterAt(deal.secret, id)), size=48, dimmed=false, press=noop, testId=`secret-${id}`)
+                    row flex-wrap="wrap" gap=12
+                      button press=again buttonStyle="filled" -exact-control-size="large" flex-grow=1 flex-basis="8rem" testId="again"
+                        text "Play again"
+                      button press=goHome buttonStyle="bordered" -exact-control-size="large" flex-grow=1 flex-basis="8rem" testId="change-difficulty"
+                        text "Change difficulty"
+                else if history.length == 0
+                  text "Exact = right color, right place. Color = right color, wrong place." color="-exact-secondary-label" testId="play-help"
+                for row in history key=row.id
+                  column gap=8 padding="12px 0" testId=`row-${row.id}`
+                    row align-items="center" justify-content="space-between" flex-wrap="wrap" gap=8
+                      text `Guess ${row.id}` color="-exact-secondary-label" font="-exact-footnote"
+                      text scoreLine(row.exact, row.color) font="-exact-headline" testId=`row-${row.id}-score`
+                    row gap=8 flex-wrap="wrap"
+                      for p in row.pegs key=p.id
+                        PegButton(letter=p.letter, name=colorName(deal.colors, p.letter), hex=p.hex, size=44, dimmed=false, press=noop, testId=`row-${row.id}-peg-${p.id}`)
+                    text row.hint color="-exact-secondary-label" testId=(row.id == `${history.length}` ? "hint" : `row-${row.id}-hint`)
+                if not over
+                  column gap=12 padding="12px 0 20px" testId="composer"
+                    row align-items="center" justify-content="center" gap=10 testId="current"
+                      for id in deal.slotIds key=id
+                        Slot(letter=letterAt(current, id), name=slotLabel(deal.colors, current, id), hex=colorHex(deal.colors, letterAt(current, id)), size=56, press=clearFrom(id), testId=`slot-${id}`)
+                    row justify-content="center"
+                      button press=clearLast disabled=(current.length == 0) testId="clear"
+                        text "Clear last"
+                    row flex-wrap="wrap" justify-content="center" gap=12 testId="palette"
+                      for c in deal.colors key=c.id
+                        column align-items="center" gap=6
+                          PegButton(letter=c.letter, name=c.name, hex=c.hex, size=56, dimmed=(current.length >= deal.slots), press=pick(c.letter), testId=`pal-${c.letter}`)
+                          text c.name font="-exact-caption1" color="-exact-secondary-label"
+                    button press=submit buttonStyle="filled" -exact-control-size="large" disabled=(not canSubmit) testId="submit"
+                      text (pending(scored) ? "Checking…" : "Submit guess")
+
+component PegButton
+  props
+    letter: string
+    name: string
+    hex: string
+    size: number
+    dimmed: bool
+    press: action
+    testId: string
+  view
+    button appearance="none" press=press disabled=dimmed testId=testId aria-label=name
+      width=size height=size border-radius=9999 background-color=hex flex-shrink=0
+      opacity=(dimmed ? 0.4 : 1) border="2px solid light-dark(rgba(0,0,0,0.25), rgba(255,255,255,0.35))"
+
+component Slot
+  props
+    letter: string
+    name: string
+    hex: string
+    size: number
+    press: action
+    testId: string
+  view
+    if letter == ""
+      button appearance="none" press=press testId=testId aria-label=name
+        width=size height=size border-radius=9999 flex-shrink=0
+        background-color="-exact-tertiary-fill" border="2px dashed -exact-separator"
+    else
+      PegButton(letter=letter, name=name, hex=hex, size=size, dimmed=false, press=press, testId=testId)
+

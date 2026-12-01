@@ -1,0 +1,39 @@
+{
+  "host": {
+    "web": {},
+    "ios": {
+      "minimumOS": "17.0",
+      "deviceFamily": [
+        "iphone",
+        "ipad"
+      ]
+    },
+    "android": {},
+    "macos": {
+      "minimumOS": "14.0",
+      "window": {
+        "width": 900,
+        "height": 700
+      }
+    },
+    "linux": {}
+  },
+  "deploy": {
+    "store": {
+      "web": "0",
+      "ios": "0",
+      "macos": "0",
+      "linux": "0"
+    }
+  },
+  "$schema": ".exact/checkout/scripts/app.schema.json",
+  "name": "CypherMind",
+  "short_name": "CypherMind",
+  "id": "com.scottcode.ciphermind-exact",
+  "start_url": "/",
+  "display": "standalone",
+  "app": {
+    "id": "com.scottcode.ciphermind-exact",
+    "name": "CypherMind"
+  }
+}
