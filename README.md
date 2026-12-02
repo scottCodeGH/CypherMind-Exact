@@ -1,23 +1,31 @@
 # CypherMind-Exact
 
-**CipherMind**, rebuilt with [Exact](https://github.com/expo/exact) as a mobile app and a mobile-friendly web app. One source targets the web, iOS, Android, macOS, and Linux.
+**CipherMind**, rebuilt with [Exact](https://github.com/expo/exact) as a mobile-friendly web app (and a Contract that can also target iOS, Android, macOS, and Linux).
 
-This is a new project, not a fork of the terminal game. The rules, difficulties, scoring, hints, and win/lose lines are ported from [ciphermind-rust](https://github.com/scottCodeGH/ciphermind-rust).
+The game on this site is a faithful port of the native iPhone game in [ciphermind-ios](https://github.com/scottCodeGH/ciphermind-ios): the same 7-level ladder, scoring, secret-code rules, and adaptive difficulty. Earlier Exact builds of this repo used Easy / Classic / Hard modes from [ciphermind-rust](https://github.com/scottCodeGH/ciphermind-rust). Those modes are gone.
 
-## The game
+## How to play
 
-CipherMind is a Mastermind-style logic puzzle. The app picks a secret color code; you guess, and each guess comes back with two clues:
+1. Tap colors to fill the slots in the current row. Tap a filled slot, or the delete key, to remove a color.
+2. Tap **Crack It** to submit the guess.
+3. Read the feedback pegs next to the row:
+   - A filled peg means one color is correct and in the correct slot.
+   - A hollow peg means one color is correct but in the wrong slot.
+4. Find the full code before you run out of guesses.
 
-- **Exact** — right color, right place
-- **Color** — right color, wrong place
+The game watches how you play and makes the next code easier or harder to match your skill. The bar under the level name shows your progress. A fast win with guesses that agree with all earlier feedback moves you up sooner. Two losses in a row move you down one level. Your level is stored in the browser.
 
-Tap colors to fill the slots instead of typing letter codes.
+## Levels
 
-| Mode | Slots | Colors | Guesses |
-|------|:-----:|:------:|:-------:|
-| Easy | 4 | 4 (Red, Green, Blue, Yellow) | 12 |
-| Classic (default) | 4 | 6 (adds Magenta, Cyan) | 10 |
-| Hard | 5 | 6 | 8 |
+| Level | Name    | Slots | Colors | Guesses | Repeated colors |
+| ----- | ------- | ----- | ------ | ------- | --------------- |
+| 1     | Spark   | 3     | 4      | 8       | No              |
+| 2     | Flicker | 4     | 4      | 8       | No              |
+| 3     | Current | 4     | 5      | 10      | No              |
+| 4     | Classic | 4     | 6      | 10      | Yes             |
+| 5     | Surge   | 5     | 6      | 10      | Yes             |
+| 6     | Storm   | 5     | 8      | 10      | Yes             |
+| 7     | Tempest | 6     | 8      | 9       | Yes             |
 
 ## What Exact is
 
@@ -27,11 +35,11 @@ This project was scaffolded with `bun scripts/exact.mjs new` from Exact commit `
 
 ## Why the engine is TypeScript
 
-The original game logic lives in Rust (`Game::get_feedback`, difficulties, validation). Exact can also put data sources in Rust (`exact new --rust`) or host a GPU game world (`--game`). We did not use those.
+The iOS engine lives in Swift (`Engine`, `Skill`, `GameModel`). Exact can also put data sources in Rust (`exact new --rust`) or host a GPU game world (`--game`). We did not use those.
 
-The engine is small and already well specified. Porting it into `game.ts` keeps this a Contract + TypeScript app, which Exact can check and build for the web with a lighter toolchain than an app that embeds its own Rust crate. The two-pass scoring algorithm, palettes, attempt budgets, encouraging hints, and result lines match the original; `game.test.ts` ports the Rust unit tests.
+The engine is small and already well specified. Porting it into `game.ts` keeps this a Contract + TypeScript app, which Exact can check and build for the web with a lighter toolchain than an app that embeds its own Rust crate. Two-pass scoring, the 7-level ladder, no-repeat secrets, and the skill formula match the iOS game; `game.test.ts` ports the Swift Testing suite.
 
-Peg colors are part of the puzzle, so those hues are written in the UI. The rest of the presentation is left unsaid, so bars, type, and dark mode stay each platform's.
+The look is a dark neon board, like the iPhone app. Peg colors, accents, and the field color are part of that design.
 
 ## Setup
 
@@ -95,14 +103,14 @@ Before the first native build, `bun ../exact/scripts/exact.mjs setup --check --p
 
 | File | Role |
 |------|------|
-| `app.contract` | Screens: difficulty home, the board, win/lose |
-| `app.ts` | Exact data sources (`startGame`, `scoreGuess`) |
-| `game.ts` | Scoring, difficulties, seeded deals |
-| `game.test.ts` | Unit tests ported from the Rust original |
-| `app.test.contract` | UI tests for home, scoring, win, Easy/Hard |
+| `app.contract` | The board, palette, result card, and skill header |
+| `app.ts` | Exact data sources (`startGame`, `submitTurn`) |
+| `game.ts` | Scoring, 7-level ladder, skill tracking, seeded deals |
+| `game.test.ts` | Unit tests ported from ciphermind-ios |
+| `app.test.contract` | UI tests for scoring, a first-try win, a loss, and a stored Classic start |
 | `app.json` | Name, bundle id, platforms |
 | `exact.mjs` | App CLI (generated; `bun exact.mjs update` refreshes it) |
 
 ## License
 
-MIT. Game design inspired by Mastermind (Mordecai Meirowitz, 1970) and the CipherMind terminal editions.
+MIT. Game design inspired by Mastermind (Mordecai Meirowitz, 1970). Rules, adaptive difficulty, and the level ladder follow the CipherMind iPhone game (ciphermind-ios).

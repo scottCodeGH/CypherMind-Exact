@@ -1,11 +1,9 @@
-// CipherMind: a Mastermind-style code breaker, rebuilt with Exact from
-// scottCodeGH/ciphermind-rust. Peg colours are the game's content, not a brand:
-// everything else is left unsaid so each platform draws its own chrome.
-use Badge from "exact:content"
+// CipherMind on Exact: the adaptive 7-level game from scottCodeGH/ciphermind-ios.
+// Peg colours, accents and the dark field are the iOS theme (screenshots in that repo).
+// Particle bursts and lightning are approximated with glow and a result flash.
 
 routes nav
   home "/"
-  play "/play/:mode"
 
 shape Time
   seed: number
@@ -21,244 +19,327 @@ shape Peg
   letter: string
   hex: string
 
+shape Dot
+  id: string
+  filled: bool
+
 shape Deal
-  mode: string
+  level: number
   name: string
   slots: number
-  maxAttempts: number
+  colorCount: number
+  allowsDuplicates: bool
+  maxGuesses: number
+  summary: string
+  accent: string
   secret: string
+  emptyCurrent: string
   colors: Color[]
   slotIds: string[]
+  rowIds: string[]
+  feedbackColumns: number
 
 shape Score
+  letters: string
   exact: number
-  color: number
+  partial: number
+  dots: Dot[]
+  pegs: Peg[]
   won: bool
   lost: bool
-  hint: string
-  result: string
-  attempts: number
-  letters: string
-  pegs: Peg[]
+  change: string
+  skillLevel: number
+  skillProgress: number
+  weakStreak: number
+  gamesPlayed: number
+  wins: number
+  winStreak: number
+  resultTitle: string
+  resultDetail: string
+  nearMiss: bool
 
 shape GuessRow
   id: string
   letters: string
   exact: number
-  color: number
-  hint: string
+  partial: number
   pegs: Peg[]
+  dots: Dot[]
+  nearMiss: bool
 
-fn letterAt(s: string, id: string): string = match parseNumber(id) { case some(n) => (s.length > n ? s.slice(n, n + 1) : ""), case none => "" }
-fn colorHex(colors: Color[], letter: string): string = match first(colors.filter(c => c.letter == letter)) { case some(c) => c.hex, case none => "-exact-fill" }
+fn letterAt(s: string, id: string): string = match parseNumber(id) { case some(n) => (s.length > n ? s.slice(n, n + 1) : "."), case none => "." }
+fn isFilled(s: string, id: string): bool = letterAt(s, id) != "." and letterAt(s, id) != ""
+fn colorHex(colors: Color[], letter: string): string = match first(colors.filter(c => c.letter == letter)) { case some(c) => c.hex, case none => "#888888" }
 fn colorName(colors: Color[], letter: string): string = match first(colors.filter(c => c.letter == letter)) { case some(c) => c.name, case none => letter }
-fn colorsWord(n: number): string = n == 1 ? "color" : "colors"
+fn atChar(s: string, i: number): string = s.length > i ? s.slice(i, i + 1) : "."
+fn lastFilled(s: string): number = s.length > 5 and atChar(s, 5) != "." ? 5 : s.length > 4 and atChar(s, 4) != "." ? 4 : s.length > 3 and atChar(s, 3) != "." ? 3 : s.length > 2 and atChar(s, 2) != "." ? 2 : s.length > 1 and atChar(s, 1) != "." ? 1 : s.length > 0 and atChar(s, 0) != "." ? 0 : -1
+fn rowKind(index: string, count: number, phase: string): string = match parseNumber(index) { case some(n) => (n < count ? "done" : (n == count and phase == "playing" ? "active" : "empty")), case none => "empty" }
 fn guessesWord(n: number): string = n == 1 ? "guess" : "guesses"
-fn scoreLine(exact: number, color: number): string = `${exact} exact · ${color} ${colorsWord(color)}`
-fn remainingLabel(left: number): string = `${left} ${guessesWord(left)} left`
-fn slotsWord(n: number): string = n == 1 ? "slot" : "slots"
-fn dealMeta(slots: number, ncolors: number): string = `${slots} ${slotsWord(slots)} · ${ncolors} ${colorsWord(ncolors)}`
-fn slotLabel(colors: Color[], current: string, id: string): string = letterAt(current, id) == "" ? `Empty slot ${id}` : colorName(colors, letterAt(current, id))
+fn progressLabel(p: number): string = `${floor(p * 100)} percent`
+fn priorLetters(rows: GuessRow[]): string = rows.map(r => r.letters).join(",")
 
 component App
   resource time = exactTime() as shape Time
+  state skillLevel = 1 persist
+  state skillProgress = 0 persist
+  state weakStreak = 0 persist
+  state gamesPlayed = 0 persist
+  state wins = 0 persist
+  state winStreak = 0 persist
+  state soundOn = true persist
   state gameNo = 0
-  state current = ""
-  state hint = ""
-  state result = ""
-  state over = false
-  state won = false
+  state playLevel = 1
+  state adopted = false
+  state secret = ""
+  state name = "Spark"
+  state slots = 3
+  state colorCount = 4
+  state allowsDuplicates = false
+  state maxGuesses = 8
+  state summary = "3 slots · 4 colors · 8 guesses · no repeats"
+  state accent = "#33F2FF"
+  state emptyCurrent = "..."
+  state colors: Color[] = []
+  state slotIds: string[] = []
+  state rowIds: string[] = []
+  state feedbackColumns = 2
+  state current = "..."
+  state phase = "playing"
+  state levelChange = "none"
+  state resultTitle = ""
+  state resultDetail = ""
   state history: GuessRow[] = []
-  derive mode = top(nav).name == "play" ? top(nav).params.mode : ""
-  resource deal = startGame(mode, gameNo) with time.seed as shape Deal else empty()
+  resource deal = startGame((adopted ? playLevel : skillLevel), gameNo) with time.seed as shape Deal else empty()
   mutation scored as shape Score then applyScore
-  derive left = deal.maxAttempts - history.length
-  derive canSubmit = current.length == deal.slots and not over and not pending(scored) and deal.slots > 0
+  derive peg = liveMax >= 10 ? 34 : (liveSlots >= 6 ? 32 : 40)
+  derive canSubmit = phase == "playing" and liveSecret != "" and not liveCurrent.includes(".") and liveCurrent.length == liveSlots and not pending(scored)
+  derive revealed = phase != "playing"
+  derive progressWidth = skillProgress <= 0 ? "4px" : `${max(4, skillProgress * 100)}%`
 
-  action follow(url: string)
-    if url == "/" or url == ""
-      current = ""
-      hint = ""
-      result = ""
-      over = false
-      won = false
-      history = []
-    nav = go(nav, url)
-  action goHome
-    current = ""
-    hint = ""
-    result = ""
-    over = false
-    won = false
-    history = []
-    nav = go(nav, "/")
-  action start(chosen: string)
-    current = ""
-    hint = ""
-    result = ""
-    over = false
-    won = false
-    history = []
-    gameNo = gameNo + 1
-    nav = push(nav, path("play", chosen))
-  action again
-    current = ""
-    hint = ""
-    result = ""
-    over = false
-    won = false
-    history = []
-    gameNo = gameNo + 1
-  action pick(letter: string)
-    if not over and current.length < deal.slots
-      current = current + letter
-      haptic("selection")
-  action clearFrom(id: string)
-    if not over
+  derive liveLevel = adopted ? playLevel : (deal.level == 0 ? skillLevel : deal.level)
+  derive liveName = adopted ? name : (deal.name == "" ? "Spark" : deal.name)
+  derive liveSummary = adopted ? summary : (deal.summary == "" ? summary : deal.summary)
+  derive liveAccent = adopted ? accent : (deal.accent == "" ? accent : deal.accent)
+  derive liveSlotIds = adopted ? slotIds : deal.slotIds
+  derive liveRowIds = adopted ? rowIds : deal.rowIds
+  derive liveColors = adopted ? colors : deal.colors
+  derive liveSecret = adopted ? secret : deal.secret
+  derive liveCurrent = adopted ? current : (deal.emptyCurrent == "" ? current : deal.emptyCurrent)
+  derive liveSlots = adopted ? slots : (deal.slots == 0 ? 3 : deal.slots)
+  derive liveMax = adopted ? maxGuesses : (deal.maxGuesses == 0 ? 8 : deal.maxGuesses)
+  derive liveAllows = adopted ? allowsDuplicates : deal.allowsDuplicates
+  derive liveColumns = adopted ? feedbackColumns : (deal.feedbackColumns == 0 ? 2 : deal.feedbackColumns)
+
+  action freezeDeal
+    if not adopted and deal.secret != ""
+      playLevel = skillLevel
+      secret = deal.secret
+      name = deal.name
+      slots = deal.slots
+      colorCount = deal.colorCount
+      allowsDuplicates = deal.allowsDuplicates
+      maxGuesses = deal.maxGuesses
+      summary = deal.summary
+      accent = deal.accent
+      emptyCurrent = deal.emptyCurrent
+      colors = deal.colors
+      slotIds = deal.slotIds
+      rowIds = deal.rowIds
+      feedbackColumns = deal.feedbackColumns
+      adopted = true
+
+  action place(letter: string)
+    let src = adopted ? current : (deal.emptyCurrent == "" ? current : deal.emptyCurrent)
+    let dups = adopted ? allowsDuplicates : deal.allowsDuplicates
+    let sec = adopted ? secret : deal.secret
+    if phase == "playing" and sec != "" and (dups or not src.includes(letter))
+      let i = src.indexOf(".")
+      if i >= 0
+        current = src.slice(0, i) + letter + src.slice(i + 1)
+        haptic("selection")
+        freezeDeal()
+  action clearSlot(id: string)
+    let src = adopted ? current : (deal.emptyCurrent == "" ? current : deal.emptyCurrent)
+    let sec = adopted ? secret : deal.secret
+    if phase == "playing" and sec != ""
       match parseNumber(id)
         case some(n)
-          current = current.slice(0, n)
+          if n >= 0 and n < src.length and src.slice(n, n + 1) != "."
+            current = src.slice(0, n) + "." + src.slice(n + 1)
+            freezeDeal()
         case none
   action clearLast
-    if not over and current.length > 0
-      current = current.slice(0, current.length - 1)
-  action noop
-    current = current
+    let src = adopted ? current : (deal.emptyCurrent == "" ? current : deal.emptyCurrent)
+    let sec = adopted ? secret : deal.secret
+    if phase == "playing" and sec != ""
+      let i = lastFilled(src)
+      if i >= 0
+        current = src.slice(0, i) + "." + src.slice(i + 1)
+        freezeDeal()
   action submit
+    let sec = adopted ? secret : deal.secret
+    let cur = adopted ? current : (deal.emptyCurrent == "" ? current : deal.emptyCurrent)
+    let sl = adopted ? slots : (deal.slots == 0 ? 3 : deal.slots)
+    let mx = adopted ? maxGuesses : (deal.maxGuesses == 0 ? 8 : deal.maxGuesses)
     if canSubmit
-      send scored = scoreGuess(deal.secret, current, history.length, deal.slots, deal.maxAttempts)
+      send scored = submitTurn(sec, cur, priorLetters(history), sl, mx, skillLevel, skillProgress, weakStreak, gamesPlayed, wins, winStreak)
+      freezeDeal()
   action applyScore
     match scored
       case some(s)
-        history = history.concat([GuessRow(id=`${s.attempts}`, letters=s.letters, exact=s.exact, color=s.color, hint=s.hint, pegs=s.pegs)])
-        current = ""
-        hint = s.hint
-        result = s.result
-        won = s.won
-        over = s.won or s.lost
-        if s.won
-          haptic("success")
+        history = history.concat([GuessRow(id=`${history.length}`, letters=s.letters, exact=s.exact, partial=s.partial, pegs=s.pegs, dots=s.dots, nearMiss=s.nearMiss)])
+        current = emptyCurrent
+        if s.won or s.lost
+          phase = s.won ? "won" : "lost"
+          levelChange = s.change
+          skillLevel = s.skillLevel
+          skillProgress = s.skillProgress
+          weakStreak = s.weakStreak
+          gamesPlayed = s.gamesPlayed
+          wins = s.wins
+          winStreak = s.winStreak
+          resultTitle = s.resultTitle
+          resultDetail = s.resultDetail
+          if s.won
+            haptic("success")
+          else
+            haptic("selection")
         else
           haptic("selection")
       case none
+  action newGame
+    adopted = false
+    playLevel = skillLevel
+    gameNo = gameNo + 1
+    history = []
+    phase = "playing"
+    levelChange = "none"
+    resultTitle = ""
+    resultDetail = ""
+    secret = ""
+    current = emptyCurrent
+  action requestRestart
+    if phase == "playing" and history.length > 0
+      showModal("restart")
+    else
+      newGame()
+  action toggleSound
+    soundOn = not soundOn
+  action follow(url: string)
+    nav = go(nav, url)
+  action noop
+    current = current
 
   view
-    main testId="root" navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%"
+    main testId="root" navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%" color-scheme="dark" background-color="#0A0A14" color="#FFFFFF"
       for e in stack(nav) key=e.id
-        if e.name == "home"
-          column navigationKey=`${e.id}` navigationScroll="content" position="absolute" inset=0 display="flex" flex-direction="column"
-            header display="flex" align-items="center" padding="8px 16px"
-              text "CipherMind" role="heading" aria-level=1 flex=1 testId="home-title"
-            list id="content" appearance="auto" listStyle="inset-grouped" flex=1 min-height=0
-              section background-color="transparent"
-                row
-                  column flex=1 min-width=0 gap=12 max-width="26.25rem" margin-left="auto" margin-right="auto" padding="16px 8px 8px"
-                    text "Crack the secret color code" font="-exact-title2" testId="tagline"
-                    text "A Mastermind-style logic puzzle. Deduce the hidden code from exact and color clues." color="-exact-secondary-label"
-              section
-                header
-                  text "Difficulty"
-                button press=start("easy") testId="mode-easy" aria-label="Easy. 4 slots, 4 colors, 12 guesses."
-                  column align-items="start" gap=4 padding="8px 0"
-                    text "Easy" font="-exact-headline"
-                    text "4 slots · 4 colors · 12 guesses" color="-exact-secondary-label"
-                button press=start("classic") testId="mode-classic" aria-label="Classic, the default. 4 slots, 6 colors, 10 guesses."
-                  column align-items="start" gap=4 padding="8px 0"
-                    row flex-wrap="wrap" align-items="center" gap=8
-                      text "Classic" font="-exact-headline"
-                      Badge(label="Default", tint=none)
-                    text "4 slots · 6 colors · 10 guesses" color="-exact-secondary-label"
-                button press=start("hard") testId="mode-hard" aria-label="Hard. 5 slots, 6 colors, 8 guesses."
-                  column align-items="start" gap=4 padding="8px 0"
-                    text "Hard" font="-exact-headline"
-                    text "5 slots · 6 colors · 8 guesses" color="-exact-secondary-label"
-              section
-                header
-                  text "How to play"
-                column gap=8 padding="8px 0 16px"
-                  text "Pick a color for each slot, then submit your guess."
-                  text "Exact means the right color in the right place. Color means the right color in the wrong place."
-                  text "Use every clue to crack the code before you run out of guesses." color="-exact-secondary-label"
-        else if e.name == "play"
-          column navigationKey=`${e.id}` navigationScroll="content" position="absolute" inset=0 display="flex" flex-direction="column" testId="board"
-            header display="flex" align-items="center" padding="8px 16px"
-              text "CipherMind" role="heading" aria-level=1 flex=1
-            scroll id="content" flex=1 min-height=0
-              column gap=16 padding=16 max-width="26.25rem" margin-left="auto" margin-right="auto"
-                row align-items="baseline" justify-content="space-between" flex-wrap="wrap" gap=8
-                  text deal.name font="-exact-headline" testId="difficulty-name"
-                  text (over ? "" : remainingLabel(left)) role="status" testId="status"
-                text dealMeta(deal.slots, deal.colors.length) color="-exact-secondary-label" testId="deal-meta"
-                if over
-                  column gap=12 padding=16 border-radius=16 background-color="-exact-secondary-background" testId="result-card"
-                    text (won ? "You cracked the code!" : "Game over") font="-exact-title2" testId="outcome"
-                    text result testId="result-line"
-                    text hint color="-exact-secondary-label" testId="result-hint"
-                    if not won
-                      column gap=8
-                        text "The code was" color="-exact-secondary-label"
-                        row gap=8 testId="secret"
-                          for id in deal.slotIds key=id
-                            PegButton(letter=letterAt(deal.secret, id), name=colorName(deal.colors, letterAt(deal.secret, id)), hex=colorHex(deal.colors, letterAt(deal.secret, id)), size=48, dimmed=false, press=noop, testId=`secret-${id}`)
-                    row flex-wrap="wrap" gap=12
-                      button press=again buttonStyle="filled" -exact-control-size="large" flex-grow=1 flex-basis="8rem" testId="again"
-                        text "Play again"
-                      button press=goHome buttonStyle="bordered" -exact-control-size="large" flex-grow=1 flex-basis="8rem" testId="change-difficulty"
-                        text "Change difficulty"
-                else if history.length == 0
-                  text "Exact = right color, right place. Color = right color, wrong place." color="-exact-secondary-label" testId="play-help"
-                for row in history key=row.id
-                  column gap=8 padding="12px 0" testId=`row-${row.id}`
-                    row align-items="center" justify-content="space-between" flex-wrap="wrap" gap=8
-                      text `Guess ${row.id}` color="-exact-secondary-label" font="-exact-footnote"
-                      text scoreLine(row.exact, row.color) font="-exact-headline" testId=`row-${row.id}-score`
-                    row gap=8 flex-wrap="wrap"
-                      for p in row.pegs key=p.id
-                        PegButton(letter=p.letter, name=colorName(deal.colors, p.letter), hex=p.hex, size=44, dimmed=false, press=noop, testId=`row-${row.id}-peg-${p.id}`)
-                    text row.hint color="-exact-secondary-label" testId=(row.id == `${history.length}` ? "hint" : `row-${row.id}-hint`)
-                if not over
-                  column gap=12 padding="12px 0 20px" testId="composer"
-                    row align-items="center" justify-content="center" gap=10 testId="current"
-                      for id in deal.slotIds key=id
-                        Slot(letter=letterAt(current, id), name=slotLabel(deal.colors, current, id), hex=colorHex(deal.colors, letterAt(current, id)), size=56, press=clearFrom(id), testId=`slot-${id}`)
-                    row justify-content="center"
-                      button press=clearLast disabled=(current.length == 0) testId="clear"
-                        text "Clear last"
-                    row flex-wrap="wrap" justify-content="center" gap=12 testId="palette"
-                      for c in deal.colors key=c.id
-                        column align-items="center" gap=6
-                          PegButton(letter=c.letter, name=c.name, hex=c.hex, size=56, dimmed=(current.length >= deal.slots), press=pick(c.letter), testId=`pal-${c.letter}`)
-                          text c.name font="-exact-caption1" color="-exact-secondary-label"
-                    button press=submit buttonStyle="filled" -exact-control-size="large" disabled=(not canSubmit) testId="submit"
-                      text (pending(scored) ? "Checking…" : "Submit guess")
+        column navigationKey=`${e.id}` navigationScroll="content" navigationBar="none" position="absolute" inset=0 display="flex" flex-direction="column" testId="board"
+          header display="flex" flex-direction="column" gap=8 padding="10px 16px 6px"
+            row align-items="center" gap=8
+              column flex=1 min-width=0 gap=2
+                text "CIPHERMIND" role="heading" aria-level=1 testId="title" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-weight=900 letter-spacing="0.22em" color="#FFFFFF" font-size=22
+                text `Level ${liveLevel} · ${liveName}` testId="level-line" color=liveAccent font-size=13 font-weight=600
+              if winStreak > 1
+                text `⚡ ${winStreak}` testId="streak" color="#FFE038" font-weight=700 font-size=14 aria-label=`Win streak ${winStreak}`
+              button press=toggleSound testId="sound" aria-label=(soundOn ? "Sound on" : "Sound off") appearance="none" width=40 height=40 border-radius=9999 background-color="rgba(255,255,255,0.08)" color=(soundOn ? "rgba(255,255,255,0.85)" : "rgba(255,255,255,0.4)") font-size=16
+                text (soundOn ? "🔊" : "🔇")
+              button press=requestRestart testId="new-game" aria-label="New game" appearance="none" width=40 height=40 border-radius=9999 background-color="rgba(255,255,255,0.08)" color="rgba(255,255,255,0.85)" font-size=18
+                text "↻"
+            column height=4 background-color="rgba(255,255,255,0.08)" border-radius=999 overflow="hidden" aria-label="Progress to the next level" aria-valuetext=progressLabel(skillProgress) testId="progress"
+              row height=4 width=progressWidth background-color=accent border-radius=999
+            text liveSummary testId="summary" color="rgba(255,255,255,0.5)" font-size=12 text-align="center"
+          scroll id="content" flex=1 min-height=0
+            column gap=8 padding="8px 16px 12px" align-items="center" max-width="26.25rem" margin-left="auto" margin-right="auto"
+              row gap=8 align-items="center" testId="secret-row" aria-label=(revealed ? `Secret code: ${liveSecret}` : "Secret code, locked")
+                text (revealed ? "🔓" : "🔒") font-size=16 color=(revealed ? liveAccent : "rgba(255,255,255,0.5)") testId="lock"
+                for id in liveSlotIds key=`s-${id}`
+                  if revealed
+                    PegFace(letter=letterAt(liveSecret, id), name=colorName(liveColors, letterAt(liveSecret, id)), hex=colorHex(liveColors, letterAt(liveSecret, id)), size=peg, glow=(phase == "won" ? 16 : 8), dimmed=false, press=noop, testId=`secret-${id}`)
+                  else
+                    EmptySlot(size=peg, stroke=liveAccent, pulse=false, mark="?", label="Locked secret slot", testId=`secret-${id}`)
+              for id in liveRowIds key=`r-${id}`
+                row gap=8 align-items="center" testId=`row-${id}`
+                  text `${match parseNumber(id) { case some(n) => n + 1, case none => 1 }}` font-family="ui-monospace, Menlo, monospace" font-size=14 width=22 text-align="right" color=(rowKind(id, history.length, phase) == "active" ? liveAccent : "rgba(255,255,255,0.65)") font-weight=(rowKind(id, history.length, phase) == "active" ? 700 : 400)
+                  if rowKind(id, history.length, phase) == "done"
+                    for r in history.filter(h => h.id == id) key=r.id
+                      row gap=8
+                        for p in r.pegs key=p.id
+                          PegFace(letter=p.letter, name=colorName(liveColors, p.letter), hex=p.hex, size=peg, glow=6, dimmed=false, press=noop, testId=`row-${id}-peg-${p.id}`)
+                        FeedbackCluster(dots=r.dots, testId=`row-${id}-dots`)
+                  else if rowKind(id, history.length, phase) == "active"
+                    row gap=8 testId="current"
+                      for sid in liveSlotIds key=`c-${sid}`
+                        if isFilled(liveCurrent, sid)
+                          PegFace(letter=letterAt(liveCurrent, sid), name=colorName(liveColors, letterAt(liveCurrent, sid)), hex=colorHex(liveColors, letterAt(liveCurrent, sid)), size=peg, glow=12, dimmed=false, press=clearSlot(sid), testId=`slot-${sid}`)
+                        else
+                          EmptySlot(size=peg, stroke=liveAccent, pulse=(letterAt(liveCurrent, sid) == "." and liveCurrent.indexOf(".") == match parseNumber(sid) { case some(n) => n, case none => -1 }), mark="", label="Empty slot", testId=`slot-${sid}`)
+                  else
+                    row gap=8
+                      for sid in liveSlotIds key=`e-${id}-${sid}`
+                        EmptySlot(size=peg, stroke="rgba(255,255,255,0.14)", pulse=false, mark="", label="Empty slot", testId=`empty-${id}-${sid}`)
+          if phase == "playing"
+            column gap=12 padding="8px 16px 16px" max-width="26.25rem" margin-left="auto" margin-right="auto" testId="controls"
+              row flex-wrap="wrap" justify-content="center" gap=8 testId="palette"
+                for c in liveColors key=c.id
+                  PegFace(letter=c.letter, name=c.name, hex=c.hex, size=52, glow=14, dimmed=((not liveAllows and liveCurrent.includes(c.letter)) or not liveCurrent.includes(".")), press=place(c.letter), testId=`pal-${c.letter}`)
+              row gap=12 align-items="center"
+                button press=clearLast disabled=(lastFilled(liveCurrent) < 0) testId="delete" aria-label="Delete last peg" appearance="none" width=64 height=50 border-radius=14 background-color="rgba(255,255,255,0.08)" color="rgba(255,255,255,0.85)" font-size=22
+                  text "DEL"
+                button press=submit disabled=(not canSubmit) testId="submit" aria-label="Crack it" appearance="none" flex=1 min-width=0 height=50 border-radius=14 font-weight=800 letter-spacing="0.12em" font-family="ui-monospace, Menlo, monospace"
+                  background-color=(canSubmit ? liveAccent : "rgba(255,255,255,0.08)") color=(canSubmit ? "#111111" : "rgba(255,255,255,0.35)") box-shadow=(canSubmit ? `0 0 16px ${liveAccent}` : "none")
+                  text (pending(scored) ? "CHECKING…" : "⚡ CRACK IT")
+          else
+            column gap=8 padding=16 margin="8px 16px 16px" max-width="26.25rem" margin-left="auto" margin-right="auto" border-radius=20 background-color="#1A1A29" border-width=1 border-style="solid" border-color=liveAccent box-shadow=`0 0 24px ${liveAccent}44` testId="result-card"
+              text resultTitle testId="outcome" font-size=17 font-weight=700 text-align="center" color=(phase == "won" ? liveAccent : "#FF4560")
+              text resultDetail testId="result-detail" font-size=13 font-weight=600 text-align="center" color=(levelChange == "up" ? "#40FF80" : "rgba(255,255,255,0.65)")
+              button press=newGame testId="again" appearance="none" height=46 padding="0 28px" border-radius=12 background-color=liveAccent color="#111111" font-weight=800 font-size=17 align-self="center" box-shadow=`0 0 16px ${liveAccent}`
+                text "New Game"
+      dialog id="restart" role="alertdialog" aria-label="Start a new game?"
+        text "The current game stops. Your level stays the same."
+        button press=newGame destructive=true commandfor="restart" command="close" testId="restart-confirm"
+          text "New Game"
+        button commandfor="restart" command="close" testId="restart-cancel"
+          text "Cancel"
 
-component PegButton
+component PegFace
   props
     letter: string
     name: string
     hex: string
     size: number
+    glow: number
     dimmed: bool
     press: action
     testId: string
   view
     button appearance="none" press=press disabled=dimmed testId=testId aria-label=name
-      width=size height=size border-radius=9999 background-color=hex flex-shrink=0
-      opacity=(dimmed ? 0.4 : 1) border="2px solid light-dark(rgba(0,0,0,0.25), rgba(255,255,255,0.35))"
+      width=size height=size border-radius=9999 flex-shrink=0 background-color=hex
+      opacity=(dimmed ? 0.25 : 1) border="1.5px solid rgba(255,255,255,0.45)"
+      box-shadow=`0 0 ${glow}px ${hex}`
+      text letter color="rgba(0,0,0,0.72)" font-weight=800 font-size=`${size * 0.42}px` font-family="ui-rounded, system-ui, sans-serif"
 
-component Slot
+component EmptySlot
   props
-    letter: string
-    name: string
-    hex: string
     size: number
-    press: action
+    stroke: string
+    pulse: bool
+    mark: string
+    label: string
     testId: string
   view
-    if letter == ""
-      button appearance="none" press=press testId=testId aria-label=name
-        width=size height=size border-radius=9999 flex-shrink=0
-        background-color="-exact-tertiary-fill" border="2px dashed -exact-separator"
-    else
-      PegButton(letter=letter, name=name, hex=hex, size=size, dimmed=false, press=press, testId=testId)
+    button appearance="none" disabled=true testId=testId aria-label=label
+      width=size height=size border-radius=9999 flex-shrink=0 background-color="rgba(255,255,255,0.03)"
+      border-width=2 border-style="solid" border-color=stroke box-shadow=(pulse ? `0 0 8px ${stroke}` : "none")
+      text (mark == "" ? "" : mark) color=stroke font-weight=800 font-size=`${size * 0.42}px`
 
+component FeedbackCluster
+  props
+    dots: Dot[]
+    testId: string
+  view
+    row flex-wrap="wrap" gap=4 width=36 testId=testId
+      for d in dots key=d.id
+        column width=10 height=10 border-radius=9999 flex-shrink=0
+          background-color=(d.filled ? "rgba(255,255,255,0.9)" : "transparent")
+          border=(d.filled ? "none" : "2px solid rgba(255,255,255,0.75)")
+          box-shadow=(d.filled ? "0 0 8px #8CFFB3" : "0 0 6px #8CFFB3")
