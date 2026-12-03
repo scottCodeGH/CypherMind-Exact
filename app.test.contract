@@ -13,6 +13,10 @@ test "a new game starts at Spark with three slots and four colors"
   expect tree has "slot-2"
   expect tree missing "slot-3"
   expect tree has "secret-0"
+  expect text "remaining" == "24 codes left"
+  expect tree has "badge-safe"
+  expect tree has "daily"
+  expect tree has "oracle"
 
 test "no-repeats blocks a second peg of the same color"
   clock data
@@ -35,6 +39,7 @@ test "a mixed Spark guess scores one exact and two colors"
   expect state history.0 .partial == 2
   expect state phase == "playing"
   expect state current == "..."
+  expect state remaining == 3
 
 test "cracking the seeded Spark code on the first guess levels up"
   clock data
@@ -51,6 +56,9 @@ test "cracking the seeded Spark code on the first guess levels up"
   expect tree has "secret-0"
   expect tree has "fx-layer"
   expect tree has "flash-layer"
+  expect tree has "oracle-replay"
+  expect tree has "oracle-rating"
+  expect state remaining == 1
   tap "again"
   clock data
   expect text "level-line" == "Level 2 · Flicker"
@@ -114,3 +122,26 @@ test "eight rotated Spark guesses lose and keep the level"
   expect state phase == "lost"
   expect state skillLevel == 1
   expect state history.length == 8
+
+test "an Oracle hint fills a legal guess and does not raise the skill"
+  clock data
+  tap "oracle"
+  clock data
+  expect state usedOracle == true
+  expect state current != "..."
+  tap "submit"
+  clock data
+  expect state skillLevel == 1
+
+test "the daily cipher opens Classic with 1,296 codes"
+  clock data
+  tap "daily"
+  clock data
+  expect tree has "level-line"
+  expect text "summary" == "4 slots · 6 colors · 10 guesses"
+  expect text "remaining" == "1,296 codes left"
+  expect tree has "pal-M"
+  expect tree has "pal-C"
+  expect tree missing "pal-O"
+  expect tree has "slot-3"
+  expect state mode == "daily"

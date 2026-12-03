@@ -20,8 +20,17 @@ keyframes flash
   60% opacity=0.4
   100% opacity=0
 
+keyframes drop
+  0% opacity=0.35 scale=0.92
+  100% opacity=1 scale=1
+
 shape Time
   seed: number
+  epochAtZero: number
+
+shape Stamp
+  dateKey: string
+  dateLabel: string
 
 shape Media
   prefersReducedMotion: bool
@@ -56,6 +65,7 @@ shape Deal
   slotIds: string[]
   rowIds: string[]
   feedbackColumns: number
+  universe: number
 
 shape Score
   letters: string
@@ -76,6 +86,85 @@ shape Score
   resultDetail: string
   nearMiss: bool
   cues: string
+  remaining: number
+  skillFrozen: bool
+  oracleGuesses: number
+  oracleHeadline: string
+  oracleDetail: string
+  oracleSampled: bool
+  oracleSteps: OracleStep[]
+  shareText: string
+  dailyStreak: number
+  dailyLastWon: string
+
+shape OracleStep
+  letters: string
+  exact: number
+  partial: number
+  remaining: number
+  pegs: Peg[]
+  dots: Dot[]
+
+shape Hint
+  guess: string
+  remaining: number
+  sampled: bool
+
+shape Bag
+  snap: string
+
+shape Copied
+  ok: bool
+  text: string
+
+shape DailyLoad
+  snap: string
+  level: number
+  name: string
+  slots: number
+  colorCount: number
+  allowsDuplicates: bool
+  maxGuesses: number
+  summary: string
+  accent: string
+  secret: string
+  emptyCurrent: string
+  colors: Color[]
+  slotIds: string[]
+  rowIds: string[]
+  feedbackColumns: number
+  universe: number
+  dateKey: string
+  dateLabel: string
+  phase: string
+  current: string
+  usedOracle: bool
+  remaining: number
+  history: GuessRow[]
+
+shape LadderLoad
+  ok: bool
+  level: number
+  name: string
+  slots: number
+  colorCount: number
+  allowsDuplicates: bool
+  maxGuesses: number
+  summary: string
+  accent: string
+  secret: string
+  emptyCurrent: string
+  colors: Color[]
+  slotIds: string[]
+  rowIds: string[]
+  feedbackColumns: number
+  universe: number
+  phase: string
+  current: string
+  playLevel: number
+  usedOracle: bool
+  remaining: number
+  history: GuessRow[]
 
 shape Heard
   ok: bool
@@ -99,12 +188,18 @@ fn rowKind(index: string, count: number, phase: string): string = match parseNum
 fn guessesWord(n: number): string = n == 1 ? "guess" : "guesses"
 fn progressLabel(p: number): string = `${floor(p * 100)} percent`
 fn priorLetters(rows: GuessRow[]): string = rows.map(r => r.letters).join(",")
+fn historyScript(rows: GuessRow[]): string = rows.map(r => `${r.letters}:${r.exact}:${r.partial}`).join(",")
+fn pad3(n: number): string = n < 10 ? `00${floor(n)}` : (n < 100 ? `0${floor(n)}` : `${floor(n)}`)
+fn commas(n: number): string = n < 1000 ? `${floor(n)}` : `${floor(n / 1000)},${pad3(n % 1000)}`
+fn remainText(n: number): string = floor(n) == 1 ? "1 code left" : `${commas(n)} codes left`
 fn burstColors(pegs: Peg[], accent: string): string = `${pegs.map(p => p.hex).join(",")},#FFFFFF,${accent}`
 fn nextAccentFor(level: number): string = level <= 1 ? "#33F2FF" : (level == 2 ? "#40FF80" : (level == 3 ? "#FFE033" : (level == 4 ? "#947AFF" : (level == 5 ? "#FA52FF" : (level == 6 ? "#FF8C26" : "#FF4061")))))
 
 component App
   resource time = exactTime() as shape Time
   resource media = exactViewport() as shape Media
+  derive utcMs = time.epochAtZero + performanceNow()
+  resource today = dailyStamp(utcMs) as shape Stamp else empty()
   state skillLevel = 1 persist
   state skillProgress = 0 persist
   state weakStreak = 0 persist
@@ -142,7 +237,33 @@ component App
   state fxColors = ""
   state glitchTick = 0
   state flashTick = 0
+  state mode = "ladder"
+  state ladderSnap = ""
+  state usedOracle = false
+  state remaining = 24
+  state shownRemaining = 24
+  state universe = 24
+  state oracleHeadline = ""
+  state oracleDetail = ""
+  state oracleGuesses = 0
+  state oracleSampled = false
+  state oracleSteps: OracleStep[] = []
+  state shareText = ""
+  state dateKey = ""
+  state dateLabel = ""
+  state copiedNote = ""
+  state dailyDate = "" persist
+  state dailyGuesses = "" persist
+  state dailyPhase = "idle" persist
+  state dailyCurrent = "" persist
+  state dailyUsedOracle = false persist
+  state dailyStreak = 0 persist
+  state dailyLastWon = "" persist
   mutation heard as shape Heard then ignoreHeard
+  mutation hint as shape Hint then applyHint
+  mutation switched as shape DailyLoad then applyDaily
+  mutation restored as shape LadderLoad then applyLadder
+  mutation copied as shape Copied then applyCopied
   resource deal = startGame((adopted ? playLevel : skillLevel), gameNo) with time.seed as shape Deal else empty()
   mutation scored as shape Score then applyScore
   derive peg = liveMax >= 10 ? 34 : (liveSlots >= 6 ? 32 : 40)
@@ -164,6 +285,10 @@ component App
   derive liveMax = adopted ? maxGuesses : (deal.maxGuesses == 0 ? 8 : deal.maxGuesses)
   derive liveAllows = adopted ? allowsDuplicates : deal.allowsDuplicates
   derive liveColumns = adopted ? feedbackColumns : (deal.feedbackColumns == 0 ? 2 : deal.feedbackColumns)
+  derive liveUniverse = adopted ? universe : (deal.universe == 0 ? 24 : deal.universe)
+  derive liveShown = adopted ? shownRemaining : liveUniverse
+  derive liveDate = dateLabel != "" ? dateLabel : today.dateLabel
+  derive liveDay = dateKey != "" ? dateKey : today.dateKey
 
   action freezeDeal
     if not adopted and deal.secret != ""
@@ -181,6 +306,10 @@ component App
       slotIds = deal.slotIds
       rowIds = deal.rowIds
       feedbackColumns = deal.feedbackColumns
+      universe = deal.universe == 0 ? 24 : deal.universe
+      remaining = deal.universe == 0 ? 24 : deal.universe
+      shownRemaining = deal.universe == 0 ? 24 : deal.universe
+      usedOracle = false
       adopted = true
 
   action place(letter: string)
@@ -220,13 +349,15 @@ component App
     let sl = adopted ? slots : (deal.slots == 0 ? 3 : deal.slots)
     let mx = adopted ? maxGuesses : (deal.maxGuesses == 0 ? 8 : deal.maxGuesses)
     if canSubmit
-      send scored = submitTurn(sec, cur, priorLetters(history), sl, mx, skillLevel, skillProgress, weakStreak, gamesPlayed, wins, winStreak)
+      send scored = submitTurn(sec, cur, priorLetters(history), sl, mx, skillLevel, skillProgress, weakStreak, gamesPlayed, wins, winStreak, usedOracle, mode, dailyDate, dailyStreak, dailyLastWon, liveDay)
       freezeDeal()
   action applyScore
     match scored
       case some(s)
-        history = history.concat([GuessRow(id=`${history.length}`, letters=s.letters, exact=s.exact, partial=s.partial, pegs=s.pegs, dots=s.dots, nearMiss=s.nearMiss)])
+        let nextHistory = history.concat([GuessRow(id=`${history.length}`, letters=s.letters, exact=s.exact, partial=s.partial, pegs=s.pegs, dots=s.dots, nearMiss=s.nearMiss)])
+        history = nextHistory
         current = emptyCurrent
+        remaining = s.remaining
         if s.won or s.lost
           phase = s.won ? "won" : "lost"
           levelChange = s.change
@@ -238,6 +369,20 @@ component App
           winStreak = s.winStreak
           resultTitle = s.resultTitle
           resultDetail = s.resultDetail
+          oracleHeadline = s.oracleHeadline
+          oracleDetail = s.oracleDetail
+          oracleGuesses = s.oracleGuesses
+          oracleSampled = s.oracleSampled
+          oracleSteps = s.oracleSteps
+          shareText = s.shareText
+          if mode == "daily"
+            dailyDate = liveDay
+            dailyGuesses = priorLetters(nextHistory)
+            dailyPhase = s.won ? "won" : "lost"
+            dailyCurrent = emptyCurrent
+            dailyUsedOracle = usedOracle
+            dailyStreak = s.dailyStreak
+            dailyLastWon = s.dailyLastWon
           if s.won
             haptic("success")
             if not still
@@ -257,22 +402,40 @@ component App
               glitchTick = glitchTick + 1
         else
           haptic("selection")
+          if mode == "daily"
+            dailyDate = liveDay
+            dailyGuesses = priorLetters(nextHistory)
+            dailyPhase = "playing"
+            dailyCurrent = emptyCurrent
+            dailyUsedOracle = usedOracle
         send heard = cue(soundOn, s.cues)
       case none
   action newGame
-    adopted = false
-    playLevel = skillLevel
-    gameNo = gameNo + 1
-    history = []
-    phase = "playing"
-    levelChange = "none"
-    resultTitle = ""
-    resultDetail = ""
-    secret = ""
-    current = emptyCurrent
-    fxMode = ""
+    if mode == "daily"
+      copiedNote = copiedNote
+    else
+      adopted = false
+      playLevel = skillLevel
+      gameNo = gameNo + 1
+      history = []
+      phase = "playing"
+      levelChange = "none"
+      resultTitle = ""
+      resultDetail = ""
+      secret = ""
+      current = emptyCurrent
+      fxMode = ""
+      usedOracle = false
+      oracleHeadline = ""
+      oracleDetail = ""
+      oracleSteps = []
+      shareText = ""
+      remaining = 24
+      shownRemaining = 24
   action requestRestart
-    if phase == "playing" and history.length > 0
+    if mode == "daily"
+      copiedNote = copiedNote
+    else if phase == "playing" and history.length > 0
       showModal("restart")
     else
       newGame()
@@ -281,12 +444,140 @@ component App
     soundOn = next
     if next
       send heard = cue(true, "unlock")
+  action askOracle
+    if phase == "playing" and liveSecret != ""
+      send hint = oracleHint(historyScript(history), liveLevel)
+      freezeDeal()
+  action applyHint
+    match hint
+      case some(h)
+        if h.guess != ""
+          current = h.guess
+          usedOracle = true
+          send heard = cue(soundOn, "place:4,place:6@80")
+      case none
+  action toggleMode
+    if mode == "daily"
+      goLadder()
+    else
+      goDaily()
+  action goDaily
+    if mode != "daily"
+      startViewTransition()
+      send switched = switchToDaily(utcMs, dailyDate, dailyGuesses, dailyPhase, dailyCurrent, dailyUsedOracle, secret, current, phase, playLevel, usedOracle, remaining, priorLetters(history))
+  action applyDaily
+    match switched
+      case some(d)
+        ladderSnap = d.snap
+        mode = "daily"
+        playLevel = d.level
+        secret = d.secret
+        name = d.name
+        slots = d.slots
+        colorCount = d.colorCount
+        allowsDuplicates = d.allowsDuplicates
+        maxGuesses = d.maxGuesses
+        summary = d.summary
+        accent = d.accent
+        emptyCurrent = d.emptyCurrent
+        colors = d.colors
+        slotIds = d.slotIds
+        rowIds = d.rowIds
+        feedbackColumns = d.feedbackColumns
+        universe = d.universe
+        current = d.current
+        phase = d.phase
+        history = d.history
+        usedOracle = d.usedOracle
+        remaining = d.remaining
+        shownRemaining = d.remaining
+        dateKey = d.dateKey
+        dateLabel = d.dateLabel
+        shareText = ""
+        oracleHeadline = ""
+        oracleDetail = ""
+        oracleSteps = []
+        resultTitle = ""
+        resultDetail = ""
+        levelChange = "none"
+        fxMode = ""
+        copiedNote = ""
+        adopted = true
+      case none
+  action goLadder
+    if mode == "daily"
+      startViewTransition()
+      dailyDate = liveDay
+      dailyGuesses = priorLetters(history)
+      dailyPhase = phase == "playing" and history.length == 0 ? "idle" : phase
+      dailyCurrent = current
+      dailyUsedOracle = usedOracle
+      send restored = restoreLadder(ladderSnap)
+  action applyLadder
+    match restored
+      case some(d)
+        mode = "ladder"
+        if d.ok
+          playLevel = d.playLevel
+          secret = d.secret
+          name = d.name
+          slots = d.slots
+          colorCount = d.colorCount
+          allowsDuplicates = d.allowsDuplicates
+          maxGuesses = d.maxGuesses
+          summary = d.summary
+          accent = d.accent
+          emptyCurrent = d.emptyCurrent
+          colors = d.colors
+          slotIds = d.slotIds
+          rowIds = d.rowIds
+          feedbackColumns = d.feedbackColumns
+          universe = d.universe
+          current = d.current
+          phase = d.phase
+          history = d.history
+          usedOracle = d.usedOracle
+          remaining = d.remaining
+          shownRemaining = d.remaining
+          adopted = true
+        else
+          adopted = false
+          usedOracle = false
+          history = []
+          phase = "playing"
+          secret = ""
+        oracleHeadline = ""
+        oracleDetail = ""
+        oracleSteps = []
+        shareText = ""
+        resultTitle = ""
+        resultDetail = ""
+        fxMode = ""
+        copiedNote = ""
+      case none
+  action shareDaily
+    if shareText != ""
+      share(title="CIPHERMIND Daily", text=shareText)
+      send copied = copyText(shareText)
+  action applyCopied
+    match copied
+      case some(c)
+        copiedNote = c.ok ? "Copied to clipboard." : "Share sheet opened."
+      case none
+  action stepRemaining
+    if shownRemaining != remaining
+      let d = remaining - shownRemaining
+      let step = d > 0 ? max(1, floor((d + 5) / 8)) : max(1, floor((0 - d + 5) / 8))
+      shownRemaining = d > 0 ? shownRemaining + step : shownRemaining - step
   action follow(url: string)
     nav = go(nav, url)
   action ignoreHeard
     soundOn = soundOn
   action noop
     current = current
+
+  task count when shownRemaining != remaining
+    every(32, stepRemaining)
 
   view
     main testId="root" navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%" color-scheme="dark" background-color="#0A0A14" color="#FFFFFF"
@@ -296,9 +587,13 @@ component App
             row align-items="center" gap=8
               column flex=1 min-width=0 gap=2
                 text "CIPHERMIND" role="heading" aria-level=1 testId="title" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-weight=900 letter-spacing="0.22em" color="#FFFFFF" font-size=22
-                text `Level ${liveLevel} · ${liveName}` testId="level-line" color=liveAccent font-size=13 font-weight=600
-              if winStreak > 1
+                text (mode == "daily" ? `Daily Cipher · ${liveDate}` : `Level ${liveLevel} · ${liveName}`) testId="level-line" color=liveAccent font-size=13 font-weight=600
+              if mode == "daily" and dailyStreak > 0
+                text `🔥 ${dailyStreak}` testId="daily-streak" color="#FFE038" font-weight=700 font-size=14 aria-label=`Daily streak ${dailyStreak}`
+              else if winStreak > 1
                 text `⚡ ${winStreak}` testId="streak" color="#FFE038" font-weight=700 font-size=14 aria-label=`Win streak ${winStreak}`
+              button press=toggleMode testId="daily" aria-label=(mode == "daily" ? "Back to the ladder" : "Play the daily cipher") appearance="none" height=40 padding="0 12px" border-radius=9999 background-color="rgba(255,255,255,0.08)" color=(mode == "daily" ? liveAccent : "rgba(255,255,255,0.85)") font-size=11 font-weight=800 letter-spacing="0.08em"
+                text (mode == "daily" ? "LADDER" : "DAILY")
               button press=toggleSound testId="sound" aria-label=(soundOn ? "Sound on" : "Sound off") appearance="none" width=40 height=40 border-radius=9999 background-color="rgba(255,255,255,0.08)" color=(soundOn ? "rgba(255,255,255,0.85)" : "rgba(255,255,255,0.4)") font-size=16
                 text (soundOn ? "🔊" : "🔇")
               button press=requestRestart testId="new-game" aria-label="New game" appearance="none" width=40 height=40 border-radius=9999 background-color="rgba(255,255,255,0.08)" color="rgba(255,255,255,0.85)" font-size=18
@@ -306,6 +601,7 @@ component App
             column height=4 background-color="rgba(255,255,255,0.08)" border-radius=999 overflow="hidden" aria-label="Progress to the next level" aria-valuetext=progressLabel(skillProgress) testId="progress"
               row height=4 width=progressWidth background-color=accent border-radius=999
             text liveSummary testId="summary" color="rgba(255,255,255,0.5)" font-size=12 text-align="center"
+            text remainText(liveShown) testId="remaining" color=liveAccent font-size=13 font-weight=700 letter-spacing="0.04em" text-align="center" animation=(still ? "none" : "drop 240ms ease-out")
           scroll id="content" flex=1 min-height=0
             column gap=8 padding="8px 16px 12px" align-items="center" max-width="26.25rem" margin-left="auto" margin-right="auto" testId="grid" animation=(still or glitchTick == 0 ? "none" : `glitch 0.36s linear ${glitchTick}ms both`)
               row gap=8 align-items="center" testId="secret-row" aria-label=(revealed ? `Secret code: ${liveSecret}` : "Secret code, locked")
@@ -336,10 +632,13 @@ component App
                       for sid in liveSlotIds key=`e-${id}-${sid}`
                         EmptySlot(size=peg, stroke="rgba(255,255,255,0.14)", pulse=false, mark="", label="Empty slot", testId=`empty-${id}-${sid}`)
           if phase == "playing"
-            column gap=12 padding="8px 16px 16px" max-width="26.25rem" margin-left="auto" margin-right="auto" testId="controls"
+            column gap=12 padding="8px 16px 8px" max-width="26.25rem" margin-left="auto" margin-right="auto" testId="controls"
               row flex-wrap="wrap" justify-content="center" gap=8 testId="palette"
                 for c in liveColors key=c.id
                   PegFace(letter=c.letter, name=c.name, hex=c.hex, size=52, glow=14, dimmed=((not liveAllows and liveCurrent.includes(c.letter)) or not liveCurrent.includes(".")), press=place(c.letter), testId=`pal-${c.letter}`)
+              row justify-content="center"
+                button press=askOracle disabled=(phase != "playing" or liveSecret == "" or pending(hint)) testId="oracle" aria-label="Ask the Oracle for a hint" appearance="none" height=40 padding="0 16px" border-radius=14 background-color="rgba(255,255,255,0.08)" color=liveAccent font-size=12 font-weight=800 letter-spacing="0.1em"
+                  text "🔮 ORACLE"
               row gap=12 align-items="center"
                 button press=clearLast disabled=(lastFilled(liveCurrent) < 0) testId="delete" aria-label="Delete last peg" appearance="none" width=64 height=50 border-radius=14 background-color="rgba(255,255,255,0.08)" color="rgba(255,255,255,0.85)" font-size=22
                   text "DEL"
@@ -347,11 +646,33 @@ component App
                   background-color=(canSubmit ? liveAccent : "rgba(255,255,255,0.08)") color=(canSubmit ? "#111111" : "rgba(255,255,255,0.35)") box-shadow=(canSubmit ? `0 0 16px ${liveAccent}` : "none")
                   text (pending(scored) ? "CHECKING…" : "⚡ CRACK IT")
           else
-            column gap=8 padding=16 margin="8px 16px 16px" max-width="26.25rem" margin-left="auto" margin-right="auto" border-radius=20 background-color="#1A1A29" border-width=1 border-style="solid" border-color=liveAccent box-shadow=`0 0 24px ${liveAccent}44` testId="result-card"
+            column gap=8 padding=16 margin="8px 16px 8px" max-width="26.25rem" margin-left="auto" margin-right="auto" border-radius=20 background-color="#1A1A29" border-width=1 border-style="solid" border-color=liveAccent box-shadow=`0 0 24px ${liveAccent}44` testId="result-card"
               text resultTitle testId="outcome" font-size=17 font-weight=700 text-align="center" color=(phase == "won" ? liveAccent : "#FF4560")
               text resultDetail testId="result-detail" font-size=13 font-weight=600 text-align="center" color=(levelChange == "up" ? "#40FF80" : "rgba(255,255,255,0.65)")
-              button press=newGame testId="again" appearance="none" height=46 padding="0 28px" border-radius=12 background-color=liveAccent color="#111111" font-weight=800 font-size=17 align-self="center" box-shadow=`0 0 16px ${liveAccent}`
-                text "New Game"
+              if oracleHeadline != ""
+                column gap=8 padding-top=8 testId="oracle-replay"
+                  text "How the Oracle cracked it" font-size=11 font-weight=800 letter-spacing="0.12em" text-transform="uppercase" color="rgba(255,255,255,0.55)" text-align="center"
+                  text oracleHeadline testId="oracle-rating" font-size=14 font-weight=700 text-align="center" color=liveAccent
+                  if oracleSampled
+                    text "Sampled search on this large level." font-size=11 color="rgba(255,255,255,0.45)" text-align="center" testId="oracle-sampled"
+                  for step in oracleSteps key=step.letters
+                    row gap=6 align-items="center" justify-content="center"
+                      for p in step.pegs key=p.id
+                        PegFace(letter=p.letter, name=colorName(liveColors, p.letter), hex=p.hex, size=22, glow=4, dimmed=false, press=noop, testId=`oracle-${step.letters}-${p.id}`)
+                      FeedbackCluster(dots=step.dots, testId=`oracle-dots-${step.letters}`)
+              if mode == "daily"
+                row gap=8 justify-content="center" flex-wrap="wrap"
+                  button press=shareDaily disabled=(shareText == "") testId="share" appearance="none" height=42 padding="0 18px" border-radius=12 background-color=liveAccent color="#111111" font-weight=800 font-size=14
+                    text "Share"
+                  button press=shareDaily disabled=(shareText == "") testId="copy" appearance="none" height=42 padding="0 18px" border-radius=12 background-color="rgba(255,255,255,0.08)" color="rgba(255,255,255,0.9)" font-weight=700 font-size=14
+                    text "Copy"
+                if copiedNote != ""
+                  text copiedNote testId="copied" font-size=12 color="#40FF80" text-align="center"
+                text "Come back tomorrow for a new cipher." font-size=12 color="rgba(255,255,255,0.5)" text-align="center" testId="tomorrow"
+              else
+                button press=newGame testId="again" appearance="none" height=46 padding="0 28px" border-radius=12 background-color=liveAccent color="#111111" font-weight=800 font-size=17 align-self="center" box-shadow=`0 0 16px ${liveAccent}`
+                  text "New Game"
+          column testId="badge-safe" height="calc(72px + var(--exact-safe-area-inset-bottom))" flex-shrink=0 aria-hidden=true
           if (fxMode == "win" or fxMode == "levelup") and not still
             canvas surface=fx(fxMode, fxTick, fxSeed, fxAccent, fxNextAccent, fxColors) position="absolute" inset=0 width="100%" height="100%" pointer-events="none" aria-hidden=true testId="fx-layer"
           if flashTick > 0 and not still

@@ -45,6 +45,19 @@ A 2D canvas overlay draws the iOS particle burst and lightning bolts on a win, w
 
 Sound is synthesized with the Web Audio API, from the same envelopes as the iPhone `SoundEngine` (place, delete, submit/score, pings, win, level-up, loss). There are no audio files. The mute toggle gates playback and is saved in the browser. The audio context is created or resumed on the first tap, so the browser's autoplay rule is satisfied. On the web, `navigator.vibrate` also runs alongside Exact's `haptic()`.
 
+## The Oracle and the Daily Cipher
+
+The app now has a built-in solver, **the Oracle**, and a shared **Daily Cipher**.
+
+After each guess, a neon counter shows how many codes are still consistent with the feedback, and it ticks down as the field shrinks (1,296 → 112 → 9 → 1). The **Oracle** button fills the row with a strong next guess — minimax on the smaller levels, a fast sampled search on Storm and Tempest, whose 32,768 and 262,144-code spaces are too large for a full pass on a phone. The Oracle never peeks at the secret. An Oracle-assisted ladder game does not change your skill level: no level-up, no level-down. Daily games also leave the ladder alone.
+
+After a win or a loss, the result card shows how the Oracle would have cracked the same secret, step by step, and an efficiency line such as `Oracle: 4 guesses, you: 6 — 67%`. Beat the Oracle and it says so.
+
+**Daily Cipher** is the same Classic code for everyone, one per UTC date (4 slots, 6 colors, 10 guesses). You get one attempt a day, stored in the browser, with a streak and a spoiler-free share grid (🟪 exact, ⚪ color, ⬛ miss). Share or copy it from the result card.
+
+The bottom of the board keeps a 72px safe strip (plus the device safe-area inset) so the Netlify badge on the hosted preview cannot sit on top of Crack It or the Oracle row on an iPhone-sized screen.
+
+
 ## Setup
 
 You need [Bun](https://bun.sh) 1.4.2 or newer. For web builds and tests, run Exact's setup once (it installs a pinned Rust toolchain, wasm-bindgen, Binaryen, and Playwright's Chromium):
@@ -74,8 +87,8 @@ If Exact is somewhere else, set `EXACT` to that checkout: `EXACT=/path/to/exact 
 From `ciphermind-exact`:
 
 ```bash
-# logic, synth, and effects tests (no Exact toolchain)
-bun test game.test.ts synth.test.ts effects.test.ts
+# logic, synth, effects, and Oracle tests (no Exact toolchain)
+bun test game.test.ts synth.test.ts effects.test.ts oracle.test.ts
 
 # Contract compile, typecheck, and UI tests in a headless browser
 bun exact.mjs test web
@@ -113,10 +126,12 @@ Before the first native build, `bun ../exact/scripts/exact.mjs setup --check --p
 | `synth.ts` | Pure tone and envelope definitions from the iOS sound engine |
 | `sound.ts` | Web Audio playback, mute gating, and `navigator.vibrate` |
 | `effects.ts` | Particle burst and lightning geometry, plus the canvas draw |
+| `oracle.ts` | The Oracle solver, remaining-code counts, daily seed, and share grid |
 | `game.test.ts` | Engine tests ported from ciphermind-ios |
 | `synth.test.ts` | Synth sample and cue tests, ported from the iOS SynthTests |
 | `effects.test.ts` | Bolt, particle, and haptic-pattern tests |
-| `app.test.contract` | UI tests for scoring, a first-try win, a loss, a stored Classic start, and the effects layer |
+| `oracle.test.ts` | Solver consistency, daily seed, share-grid, and rating tests |
+| `app.test.contract` | UI tests for scoring, a first-try win, a loss, a stored Classic start, the effects layer, the Oracle, and the Daily Cipher |
 | `app.json` | Name, bundle id, platforms |
 | `exact.mjs` | App CLI (generated; `bun exact.mjs update` refreshes it) |
 

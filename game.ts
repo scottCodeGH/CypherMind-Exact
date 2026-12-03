@@ -262,6 +262,7 @@ export type Deal = {
   slotIds: string[];
   rowIds: string[];
   feedbackColumns: number;
+  universe: number;
 };
 
 export const buildDeal = (spec: LevelSpec, secret: string[]): Deal => ({
@@ -279,6 +280,14 @@ export const buildDeal = (spec: LevelSpec, secret: string[]): Deal => ({
   slotIds: Array.from({ length: spec.slots }, (_, i) => String(i)),
   rowIds: Array.from({ length: spec.maxGuesses }, (_, i) => String(i)),
   feedbackColumns: spec.slots <= 4 ? 2 : 3,
+  universe: ((): number => {
+    const n = spec.colorCount;
+    const k = spec.slots;
+    if (spec.allowsDuplicates) return n ** k;
+    let p = 1;
+    for (let i = 0; i < k; i++) p *= n - i;
+    return p;
+  })(),
 });
 
 export const startGame = (level: number, gameNo: number, seed: number): Deal => {
