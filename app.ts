@@ -1,4 +1,4 @@
-import type { Answer, Sources } from './app.contract.d.ts';
+import type { Answer, Draw, Sources } from './app.contract.d.ts';
 import {
   colorInfo,
   consistentGuessCount,
@@ -11,6 +11,9 @@ import {
   type GuessRecord,
   type SkillState,
 } from './game.ts';
+import { cuesForTurn } from './synth.ts';
+import { cue } from './sound.ts';
+import { drawFx, parseColors } from './effects.ts';
 
 export const grants = '';
 
@@ -102,9 +105,36 @@ const sources: Sources = {
           : "",
       resultDetail,
       nearMiss: feedback.exact + feedback.partial === slotCount && !won,
+      cues: cuesForTurn({
+        exact: feedback.exact,
+        partial: feedback.partial,
+        nearMiss: feedback.exact + feedback.partial === slotCount && !won,
+        won,
+        lost,
+        levelUp: recorded.change === "up",
+      }),
     };
   },
+  cue: ([enabled, script]) => ({ ok: cue(Boolean(enabled), String(script ?? "")) }),
 };
 
 export const answer: Answer = (source, args, store, storage, native) =>
   sources[source](args, store, storage, native);
+
+const fxStarted = new Map<number, number>();
+
+export const surfaces = { fx: 6 };
+
+export const draw: Draw = (surface, args, ctx, frame) => {
+  if (surface !== "fx") return false;
+  const pack = args as unknown as [string, number, number, string, string, string];
+  const mode = String(pack[0] ?? "");
+  const tick = Number(pack[1]) || 0;
+  const seed = Number(pack[2]) || 1;
+  const accent = String(pack[3] ?? "#33F2FF");
+  const nextAccent = String(pack[4] ?? accent);
+  const colors = parseColors(String(pack[5] ?? ""));
+  if (!fxStarted.has(tick)) fxStarted.set(tick, frame.time);
+  const t = (frame.time - (fxStarted.get(tick) ?? frame.time)) / 1000;
+  return drawFx(ctx, frame.width, frame.height, t, mode, seed, accent, nextAccent, colors);
+};

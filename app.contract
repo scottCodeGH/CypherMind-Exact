@@ -1,12 +1,30 @@
 // CipherMind on Exact: the adaptive 7-level game from scottCodeGH/ciphermind-ios.
 // Peg colours, accents and the dark field are the iOS theme (screenshots in that repo).
-// Particle bursts and lightning are approximated with glow and a result flash.
+// Particle bursts and lightning draw on a 2D canvas surface; the loss glitch is a keyframed shake.
 
 routes nav
   home "/"
 
+keyframes glitch
+  0% translate="0px 0px" opacity=1
+  16% translate="-9px 0px" opacity=0.55
+  33% translate="7px 0px" opacity=0.55
+  50% translate="-5px 0px" opacity=0.55
+  67% translate="3px 0px" opacity=0.55
+  100% translate="0px 0px" opacity=1
+
+keyframes flash
+  0% opacity=0
+  20% opacity=0.6
+  40% opacity=0.1
+  60% opacity=0.4
+  100% opacity=0
+
 shape Time
   seed: number
+
+shape Media
+  prefersReducedMotion: bool
 
 shape Color
   id: string
@@ -57,6 +75,10 @@ shape Score
   resultTitle: string
   resultDetail: string
   nearMiss: bool
+  cues: string
+
+shape Heard
+  ok: bool
 
 shape GuessRow
   id: string
@@ -77,9 +99,12 @@ fn rowKind(index: string, count: number, phase: string): string = match parseNum
 fn guessesWord(n: number): string = n == 1 ? "guess" : "guesses"
 fn progressLabel(p: number): string = `${floor(p * 100)} percent`
 fn priorLetters(rows: GuessRow[]): string = rows.map(r => r.letters).join(",")
+fn burstColors(pegs: Peg[], accent: string): string = `${pegs.map(p => p.hex).join(",")},#FFFFFF,${accent}`
+fn nextAccentFor(level: number): string = level <= 1 ? "#33F2FF" : (level == 2 ? "#40FF80" : (level == 3 ? "#FFE033" : (level == 4 ? "#947AFF" : (level == 5 ? "#FA52FF" : (level == 6 ? "#FF8C26" : "#FF4061")))))
 
 component App
   resource time = exactTime() as shape Time
+  resource media = exactViewport() as shape Media
   state skillLevel = 1 persist
   state skillProgress = 0 persist
   state weakStreak = 0 persist
@@ -109,9 +134,19 @@ component App
   state resultTitle = ""
   state resultDetail = ""
   state history: GuessRow[] = []
+  state fxMode = ""
+  state fxTick = 0
+  state fxSeed = 1
+  state fxAccent = "#33F2FF"
+  state fxNextAccent = "#40FF80"
+  state fxColors = ""
+  state glitchTick = 0
+  state flashTick = 0
+  mutation heard as shape Heard then ignoreHeard
   resource deal = startGame((adopted ? playLevel : skillLevel), gameNo) with time.seed as shape Deal else empty()
   mutation scored as shape Score then applyScore
   derive peg = liveMax >= 10 ? 34 : (liveSlots >= 6 ? 32 : 40)
+  derive still = media.prefersReducedMotion
   derive canSubmit = phase == "playing" and liveSecret != "" and not liveCurrent.includes(".") and liveCurrent.length == liveSlots and not pending(scored)
   derive revealed = phase != "playing"
   derive progressWidth = skillProgress <= 0 ? "4px" : `${max(4, skillProgress * 100)}%`
@@ -157,6 +192,7 @@ component App
       if i >= 0
         current = src.slice(0, i) + letter + src.slice(i + 1)
         haptic("selection")
+        send heard = cue(soundOn, `place:${letter}`)
         freezeDeal()
   action clearSlot(id: string)
     let src = adopted ? current : (deal.emptyCurrent == "" ? current : deal.emptyCurrent)
@@ -166,6 +202,7 @@ component App
         case some(n)
           if n >= 0 and n < src.length and src.slice(n, n + 1) != "."
             current = src.slice(0, n) + "." + src.slice(n + 1)
+            send heard = cue(soundOn, "remove")
             freezeDeal()
         case none
   action clearLast
@@ -175,6 +212,7 @@ component App
       let i = lastFilled(src)
       if i >= 0
         current = src.slice(0, i) + "." + src.slice(i + 1)
+        send heard = cue(soundOn, "remove")
         freezeDeal()
   action submit
     let sec = adopted ? secret : deal.secret
@@ -202,10 +240,24 @@ component App
           resultDetail = s.resultDetail
           if s.won
             haptic("success")
+            if not still
+              let nextTick = fxTick + 1
+              fxMode = s.change == "up" ? "levelup" : "win"
+              fxTick = nextTick
+              fxSeed = gameNo * 10007 + playLevel * 13 + nextTick
+              fxAccent = accent
+              fxNextAccent = nextAccentFor(s.skillLevel)
+              fxColors = burstColors(s.pegs, accent)
+              if s.change == "up"
+                flashTick = flashTick + 1
           else
             haptic("selection")
+            if not still
+              fxMode = "lose"
+              glitchTick = glitchTick + 1
         else
           haptic("selection")
+        send heard = cue(soundOn, s.cues)
       case none
   action newGame
     adopted = false
@@ -218,15 +270,21 @@ component App
     resultDetail = ""
     secret = ""
     current = emptyCurrent
+    fxMode = ""
   action requestRestart
     if phase == "playing" and history.length > 0
       showModal("restart")
     else
       newGame()
   action toggleSound
-    soundOn = not soundOn
+    let next = not soundOn
+    soundOn = next
+    if next
+      send heard = cue(true, "unlock")
   action follow(url: string)
     nav = go(nav, url)
+  action ignoreHeard
+    soundOn = soundOn
   action noop
     current = current
 
@@ -249,7 +307,7 @@ component App
               row height=4 width=progressWidth background-color=accent border-radius=999
             text liveSummary testId="summary" color="rgba(255,255,255,0.5)" font-size=12 text-align="center"
           scroll id="content" flex=1 min-height=0
-            column gap=8 padding="8px 16px 12px" align-items="center" max-width="26.25rem" margin-left="auto" margin-right="auto"
+            column gap=8 padding="8px 16px 12px" align-items="center" max-width="26.25rem" margin-left="auto" margin-right="auto" testId="grid" animation=(still or glitchTick == 0 ? "none" : `glitch 0.36s linear ${glitchTick}ms both`)
               row gap=8 align-items="center" testId="secret-row" aria-label=(revealed ? `Secret code: ${liveSecret}` : "Secret code, locked")
                 text (revealed ? "🔓" : "🔒") font-size=16 color=(revealed ? liveAccent : "rgba(255,255,255,0.5)") testId="lock"
                 for id in liveSlotIds key=`s-${id}`
@@ -294,6 +352,10 @@ component App
               text resultDetail testId="result-detail" font-size=13 font-weight=600 text-align="center" color=(levelChange == "up" ? "#40FF80" : "rgba(255,255,255,0.65)")
               button press=newGame testId="again" appearance="none" height=46 padding="0 28px" border-radius=12 background-color=liveAccent color="#111111" font-weight=800 font-size=17 align-self="center" box-shadow=`0 0 16px ${liveAccent}`
                 text "New Game"
+          if (fxMode == "win" or fxMode == "levelup") and not still
+            canvas surface=fx(fxMode, fxTick, fxSeed, fxAccent, fxNextAccent, fxColors) position="absolute" inset=0 width="100%" height="100%" pointer-events="none" aria-hidden=true testId="fx-layer"
+          if flashTick > 0 and not still
+            column position="absolute" inset=0 background-color="#FFFFFF" pointer-events="none" aria-hidden=true testId="flash-layer" animation=`flash 0.36s linear ${flashTick}ms both`
       dialog id="restart" role="alertdialog" aria-label="Start a new game?"
         text "The current game stops. Your level stays the same."
         button press=newGame destructive=true commandfor="restart" command="close" testId="restart-confirm"

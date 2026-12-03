@@ -41,6 +41,10 @@ The engine is small and already well specified. Porting it into `game.ts` keeps 
 
 The look is a dark neon board, like the iPhone app. Peg colors, accents, and the field color are part of that design.
 
+A 2D canvas overlay draws the iOS particle burst and lightning bolts on a win, with extra bolts and a white flash on a level-up. A loss shakes the board (the iOS glitch). Those effects respect `prefers-reduced-motion`.
+
+Sound is synthesized with the Web Audio API, from the same envelopes as the iPhone `SoundEngine` (place, delete, submit/score, pings, win, level-up, loss). There are no audio files. The mute toggle gates playback and is saved in the browser. The audio context is created or resumed on the first tap, so the browser's autoplay rule is satisfied. On the web, `navigator.vibrate` also runs alongside Exact's `haptic()`.
+
 ## Setup
 
 You need [Bun](https://bun.sh) 1.4.2 or newer. For web builds and tests, run Exact's setup once (it installs a pinned Rust toolchain, wasm-bindgen, Binaryen, and Playwright's Chromium):
@@ -70,8 +74,8 @@ If Exact is somewhere else, set `EXACT` to that checkout: `EXACT=/path/to/exact 
 From `ciphermind-exact`:
 
 ```bash
-# logic tests (no Exact toolchain)
-bun test game.test.ts
+# logic, synth, and effects tests (no Exact toolchain)
+bun test game.test.ts synth.test.ts effects.test.ts
 
 # Contract compile, typecheck, and UI tests in a headless browser
 bun exact.mjs test web
@@ -104,10 +108,15 @@ Before the first native build, `bun ../exact/scripts/exact.mjs setup --check --p
 | File | Role |
 |------|------|
 | `app.contract` | The board, palette, result card, and skill header |
-| `app.ts` | Exact data sources (`startGame`, `submitTurn`) |
+| `app.ts` | Exact data sources (`startGame`, `submitTurn`, `cue`) and the effects canvas `draw` |
 | `game.ts` | Scoring, 7-level ladder, skill tracking, seeded deals |
-| `game.test.ts` | Unit tests ported from ciphermind-ios |
-| `app.test.contract` | UI tests for scoring, a first-try win, a loss, and a stored Classic start |
+| `synth.ts` | Pure tone and envelope definitions from the iOS sound engine |
+| `sound.ts` | Web Audio playback, mute gating, and `navigator.vibrate` |
+| `effects.ts` | Particle burst and lightning geometry, plus the canvas draw |
+| `game.test.ts` | Engine tests ported from ciphermind-ios |
+| `synth.test.ts` | Synth sample and cue tests, ported from the iOS SynthTests |
+| `effects.test.ts` | Bolt, particle, and haptic-pattern tests |
+| `app.test.contract` | UI tests for scoring, a first-try win, a loss, a stored Classic start, and the effects layer |
 | `app.json` | Name, bundle id, platforms |
 | `exact.mjs` | App CLI (generated; `bun exact.mjs update` refreshes it) |
 

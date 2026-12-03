@@ -49,6 +49,8 @@ test "cracking the seeded Spark code on the first guess levels up"
   expect state levelChange == "up"
   expect state skillLevel == 2
   expect tree has "secret-0"
+  expect tree has "fx-layer"
+  expect tree has "flash-layer"
   tap "again"
   clock data
   expect text "level-line" == "Level 2 · Flicker"
